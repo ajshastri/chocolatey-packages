@@ -29,7 +29,9 @@
   vendor MSI's product name or, for Zulu, its name pattern (``uninstall_display_name``), and
   ``tools/.skipAutoUninstall`` must exist, so uninstalling one major never
   removes another major of the same vendor. Each failure is an error, so a
-  manifest major bump fails until the script is updated.
+  manifest major bump fails until the script is updated. Every non-frozen Zulu
+  package must have the script (Azul's ProductName never matches the stock
+  ``Zulu N*`` uninstall script), so a missing script or ``$major`` is an error too.
 """
 
 from __future__ import annotations
@@ -250,10 +252,28 @@ def uninstall_display_name(pkg: Package) -> str | None:
     return None
 
 
+def requires_side_by_side_uninstall(pkg: Package) -> bool:
+    """Zulu packages that still get new versions must ship the side-by-side uninstall.
+
+    Azul's ProductName is not the ``Zulu N*`` the stock MSI uninstall script
+    looks for, so without the script ``choco uninstall`` finds no key. Frozen
+    Zulu packages (zulu7) never get a new version, so a script would never ship.
+    """
+    return pkg.vendor == "zulu" and not pkg.frozen
+
+
 def check_uninstall(pkg: Package, files: dict[str, bytes]) -> list[str]:
-    """Side-by-side rule for a ``tools/chocolateyuninstall.ps1`` that pins ``$major``."""
+    """Side-by-side rule for ``tools/chocolateyuninstall.ps1``.
+
+    A script that pins ``$major`` is always checked. For packages that
+    ``requires_side_by_side_uninstall``, the script must exist and pin ``$major``.
+    """
+    required = requires_side_by_side_uninstall(pkg)
     data = files.get(UNINSTALL_SCRIPT)
     if data is None:
+        if required:
+            return [f"{UNINSTALL_SCRIPT} is missing (a Zulu package needs the side-by-side uninstall script "
+                    f"with $major = '{pkg.major}')"]
         return []
     try:
         majors = installscript.get_variable(data, "major")
@@ -261,6 +281,9 @@ def check_uninstall(pkg: Package, files: dict[str, bytes]) -> list[str]:
     except installscript.ScriptError as exc:
         return [f"{UNINSTALL_SCRIPT}: {exc}"]
     if not majors:
+        if required:
+            return [f"{UNINSTALL_SCRIPT}: $major is not set (a Zulu package needs the side-by-side uninstall "
+                    f"script with $major = '{pkg.major}')"]
         return []
     errors = []
     if majors != [str(pkg.major)]:
