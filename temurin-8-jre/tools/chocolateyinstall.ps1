@@ -9,8 +9,8 @@ $parameters = (Get-PackageParameters); $pp = ( Test-PackageParamaters $parameter
 $packageArgs = @{
   PackageName     = 'Temurin8jre'
   fileType        = 'msi'
-  Url64bit        = 'https://github.com/adoptium/temurin8-binaries/releases/download/jdk8u512-b09/OpenJDK8U-jre_x64_windows_hotspot_8u512b09.msi'
-  Checksum64      = 'c60f51ed33d483cebae883d22cba42fb956c79a42150b22fe42341967973c129'
+  Url64bit        = 'https://github.com/adoptium/temurin8-binaries/releases/download/jdk8u514-b01/OpenJDK8U-jre_x64_windows_hotspot_8u514b01.msi'
+  Checksum64      = '595e113a6e208b032c092c23c5527fc811ba9cf7e7d5fe61184ec7a163a305bc'
   ChecksumType64  = 'sha256'
   SilentArgs      = $pp
 }

@@ -5,8 +5,8 @@ $installDir = "$programFiles\WildFly"
 $packageArgs = @{
     PackageName = $env:ChocolateyPackageName
     UnzipLocation = $targetDir = $installDir
-    Url = 'https://github.com/wildfly/wildfly/releases/download/42.0.0.Final/wildfly-42.0.0.Final.zip'
-    Checksum = '3162d4ce32d26cefdd814e6dfe53670645a78945cdd6a68b69e26bb127241fd6'
+    Url = 'https://github.com/wildfly/wildfly/releases/download/42.0.1.Final/wildfly-42.0.1.Final.zip'
+    Checksum = '58bf4e41f8667a18611faedaa52f52668c21508d0ee1f67a039b5be96b7373ee'
     ChecksumType = 'sha256'
 }
 
