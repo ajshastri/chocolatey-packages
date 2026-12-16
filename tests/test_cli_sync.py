@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 from chocotools import chocolatey, cli, sources
-from chocotools.sources import Release
+from chocotools.sources import Release, openjdk
 from conftest import FakeClient, PKG_FIXTURES, copy_pkg
 
 SHA = "e" * 64
@@ -316,6 +316,72 @@ def test_openjdk_five_part_version_syncs_to_mapped_version(repo, monkeypatch, ca
     for name in ("chocolateyinstall.ps1", "chocolateyuninstall.ps1", "chocolateyBeforeModify.ps1"):
         data = (root / "OpenJDK/tools" / name).read_bytes()
         assert b'$version = "27.0.1.0.3"' in data or b"$version = '27.0.1.0.3'" in data, name
+
+
+OPENJDK_27_0_1_1 = ("https://download.java.net/java/GA/jdk27.0.1.1/c3a705caf5044be8aa0b09e62be69b20/4/GPL/"
+                    "openjdk-27.0.1.1_windows-x64_bin.zip")
+
+
+def openjdk_release(raw: str, url: str, sha: str = SHA) -> Release:
+    return Release(openjdk.normalize(raw), raw, {"x64": url}, {"x64": sha}, "jdk.java.net .sha256")
+
+
+def test_openjdk_patch_after_five_part_respin_updates(repo, monkeypatch, capsys):
+    # 2026-11-17: 27.0.1.1 after 27.0.1.0.3 failed with "upstream 27.0.1.1 is lower than repo 27.0.1.3"
+    root = repo["root"]
+    repo["releases"]["openjdk"] = openjdk_release("27.0.1.0.3", OPENJDK_27_0_1_0_3)
+    monkeypatch.setitem(EXTRAS, "openjdk", "27.0.1.0.3")
+    assert run(root, "sync", "--id", "openjdk") == 0, capsys.readouterr().out
+    assert b"<version>27.0.1.3</version>" in (root / "OpenJDK/openjdk.nuspec").read_bytes()
+    repo["releases"]["openjdk"] = openjdk_release("27.0.1.1", OPENJDK_27_0_1_1, "f" * 64)
+    monkeypatch.setitem(EXTRAS, "openjdk", "27.0.1.1")
+    capsys.readouterr()
+    assert run(root, "sync", "--id", "openjdk") == 0, capsys.readouterr().out
+    assert "| openjdk | 27.0.1.3 | 27.0.1.100 | updated |" in capsys.readouterr().out
+    assert b"<version>27.0.1.100</version>" in (root / "OpenJDK/openjdk.nuspec").read_bytes()
+    assert OPENJDK_27_0_1_1.encode() in (root / "OpenJDK/tools/chocolateyinstall.ps1").read_bytes()
+    assert run(root, "validate", "--id", "openjdk") == 0, capsys.readouterr().out
+
+
+OPENJDK_FIX_LINES = 'package_fix = 1\npackage_fix_line = "27.0.1"\n'
+
+
+def test_openjdk_package_fix_is_added_then_cleared_on_the_next_line(repo, monkeypatch, capsys):
+    """Mirrors the 33 PR #44 entries: upstream 27.0.1.1 with fix 1 on 27.0.1 is
+    27.0.1.101, then the next line (5-part, then 4-part) needs no manual work."""
+    root = repo["root"]
+    toml = root / "packages.toml"
+    text = toml.read_text(encoding="utf-8")
+    entry = 'id = "openjdk"\nfolder = "OpenJDK"\nvendor = "openjdk"\nmajor = 27\nimage = "jdk"\narch = ["x64"]\n'
+    assert text.count(entry) == 1
+    toml.write_text(text.replace(entry, entry + OPENJDK_FIX_LINES), encoding="utf-8")
+    repo["releases"]["openjdk"] = openjdk_release("27.0.1.1", OPENJDK_27_0_1_1)
+    monkeypatch.setitem(EXTRAS, "openjdk", "27.0.1.1")
+    assert run(root, "sync", "--id", "openjdk") == 0, capsys.readouterr().out
+    assert b"<version>27.0.1.101</version>" in (root / "OpenJDK/openjdk.nuspec").read_bytes()
+    assert OPENJDK_FIX_LINES in toml.read_text(encoding="utf-8")  # fix stays while upstream is on 27.0.1
+    capsys.readouterr()
+    assert run(root, "sync", "--dry-run", "--id", "openjdk") == 0
+    out = capsys.readouterr().out
+    assert "| openjdk | 27.0.1.101 | 27.0.1.101 | up-to-date |" in out
+    assert "package fix 1 (upstream 27.0.1.100)" in out
+    assert run(root, "validate", "--id", "openjdk") == 0, capsys.readouterr().out
+    # next line, 5-part first: the fix is cleared in the same run
+    url = OPENJDK_27_0_1_0_3.replace("27.0.1.0.3", "27.0.2.0.3")
+    repo["releases"]["openjdk"] = openjdk_release("27.0.2.0.3", url, "a" * 64)
+    monkeypatch.setitem(EXTRAS, "openjdk", "27.0.2.0.3")
+    capsys.readouterr()
+    assert run(root, "sync", "--id", "openjdk") == 0, capsys.readouterr().out
+    assert "package_fix 1 cleared" in capsys.readouterr().out
+    assert b"<version>27.0.2.3</version>" in (root / "OpenJDK/openjdk.nuspec").read_bytes()
+    assert OPENJDK_FIX_LINES not in toml.read_text(encoding="utf-8")
+    # then the 4-part patch on that line sorts above it
+    url = OPENJDK_27_0_1_1.replace("27.0.1.1", "27.0.2.1")
+    repo["releases"]["openjdk"] = openjdk_release("27.0.2.1", url, "b" * 64)
+    monkeypatch.setitem(EXTRAS, "openjdk", "27.0.2.1")
+    assert run(root, "sync", "--id", "openjdk") == 0, capsys.readouterr().out
+    assert b"<version>27.0.2.100</version>" in (root / "OpenJDK/openjdk.nuspec").read_bytes()
+    assert run(root, "validate", "--id", "openjdk") == 0, capsys.readouterr().out
 
 
 def test_post_update_validation_failure_writes_nothing(repo, capsys):

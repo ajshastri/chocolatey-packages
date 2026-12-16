@@ -23,9 +23,10 @@ REAL = [
     ("temurin", "https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.12.1%2B1/OpenJDK21U-jdk_x64_windows_hotspot_21.0.12.1_1.msi", "21.0.12.1"),
     ("temurin", "https://github.com/adoptium/temurin25-binaries/releases/download/jdk-25.0.4.1%2B1/OpenJDK25U-jre_x64_windows_hotspot_25.0.4.1_1.msi", "25.0.4.1"),
     ("liberica", "https://github.com/bell-sw/Liberica/releases/download/8u504+1/bellsoft-jdk8u504+1-windows-amd64.msi", "8.0.504.1"),
-    ("liberica", "https://github.com/bell-sw/Liberica/releases/download/21.0.12.1+1/bellsoft-jdk21.0.12.1+1-windows-amd64-lite.msi", "21.0.12.1"),
+    # these two URLs were published as 21.0.12.1, before the 4-part rule (A.B.C.D -> A.B.C.(D*100))
+    ("liberica", "https://github.com/bell-sw/Liberica/releases/download/21.0.12.1+1/bellsoft-jdk21.0.12.1+1-windows-amd64-lite.msi", "21.0.12.100"),
     ("sapmachine", "https://github.com/SAP/SapMachine/releases/download/sapmachine-11.0.25/sapmachine-jdk-11.0.25_windows-x64_bin.msi", "11.0.25"),
-    ("sapmachine", "https://github.com/SAP/SapMachine/releases/download/sapmachine-21.0.12.1/sapmachine-jre-21.0.12.1_windows-x64_bin.msi", "21.0.12.1"),
+    ("sapmachine", "https://github.com/SAP/SapMachine/releases/download/sapmachine-21.0.12.1/sapmachine-jre-21.0.12.1_windows-x64_bin.msi", "21.0.12.100"),
     ("graalvm", "https://github.com/graalvm/graalvm-ce-builds/releases/download/graal-25.3.4.1/graalvm-community-jdk-25i3-25.0.4.1_windows-x64_bin.zip", "25.3.4.1"),
     ("graalvm", "https://github.com/graalvm/graalvm-ce-builds/releases/download/jdk-21.0.2/graalvm-community-jdk-21.0.2_windows-x64_bin.zip", "21.0.2"),
     ("openjdk", "https://download.java.net/java/GA/jdk27/55ce5470a6294008af0057ff4626d0e5/35/GPL/openjdk-27_windows-x64_bin.zip", "27.0.0"),
@@ -245,7 +246,40 @@ FIVE_PART = [
      "sapmachine-17.0.21.0.2", sapmachine.normalize, "17.0.21.2"),
     ("openjdk", "https://download.java.net/java/GA/jdk27.0.1.0.3/b14170c9b2de463d9b89442c6db3e384/1/GPL/"
      "openjdk-27.0.1.0.3_windows-x64_bin.zip", "27.0.1.0.3", openjdk.normalize, "27.0.1.3"),
+    # 4-part JDK patches after the 5-part respins (Nov 2026): A.B.C.D is read as A.B.C.D.0
+    ("liberica", LIBERICA + "25.0.5.1+5/bellsoft-jdk25.0.5.1+5-windows-amd64.msi", "25.0.5.1+5",
+     liberica.normalize, "25.0.5.100"),
+    ("sapmachine", SAPMACHINE + "sapmachine-25.0.5.1/sapmachine-jdk-25.0.5.1_windows-x64_bin.msi",
+     "sapmachine-25.0.5.1", sapmachine.normalize, "25.0.5.100"),
+    ("openjdk", "https://download.java.net/java/GA/jdk27.0.1.1/c3a705caf5044be8aa0b09e62be69b20/4/GPL/"
+     "openjdk-27.0.1.1_windows-x64_bin.zip", "27.0.1.1", openjdk.normalize, "27.0.1.100"),
 ]
+
+# the URLs the 33 PR #44 packages hold, with package_fix 1 on their line (nuspec A.B.C.101)
+FIXED_FOUR_PART = [
+    ("liberica", 25, "25.0.5", LIBERICA + "25.0.5.1+5/bellsoft-jdk25.0.5.1+5-windows-amd64.msi"),
+    ("sapmachine", 25, "25.0.5", SAPMACHINE + "sapmachine-25.0.5.1/sapmachine-jdk-25.0.5.1_windows-x64_bin.msi"),
+    ("openjdk", 27, "27.0.1", "https://download.java.net/java/GA/jdk27.0.1.1/c3a705caf5044be8aa0b09e62be69b20/4/GPL/"
+     "openjdk-27.0.1.1_windows-x64_bin.zip"),
+]
+
+
+@pytest.mark.parametrize(("vendor", "major", "line", "url"), FIXED_FOUR_PART)
+def test_five_part_package_fix_url_check(vendor, major, line, url):
+    p = pkg(id="p", vendor=vendor, major=major, package_fix=1, package_fix_line=line)
+    assert checks.check_url_version(p, f"{line}.101", url, "x64 URL") == []
+    # nuspec still at the mapped upstream version: the fix is not applied yet
+    assert checks.check_url_version(p, f"{line}.100", url, "x64 URL") == [
+        f"x64 URL matches nuspec {line}.100 but package_fix 1 is not applied (run sync to apply package_fix): {url}"]
+    # nuspec bumped by hand, URL left on the fixed release
+    assert checks.check_url_version(p, f"{line}.102", url, "x64 URL") == [
+        f"x64 URL is for version {line}.100 but the nuspec expects {line}.101 (from nuspec {line}.102): {url}"]
+    # the old 4-part pass-through value is rejected too
+    assert checks.check_url_version(p, f"{line}.1", url, "x64 URL") != []
+    # nuspec on the next line while the fix is still declared: stale fix
+    a, b, c = line.split(".")
+    nxt = f"{a}.{b}.{int(c) + 1}.3"
+    assert "package_fix 1 is stale" in checks.check_url_version(p, nxt, url, "x64 URL")[0]
 
 
 @pytest.mark.parametrize(("vendor", "url", "raw", "normalize", "version"), FIVE_PART)
@@ -258,7 +292,7 @@ def test_five_part_url_version_agrees_with_vendor_normalize(vendor, url, raw, no
     ("vendor", "version", "url", "found"),
     [
         # nuspec bumped by hand, URL left on the previous release
-        ("liberica", "21.0.13.2", LIBERICA + "21.0.12.1+1/bellsoft-jdk21.0.12.1+1-windows-amd64.msi", "21.0.12.1"),
+        ("liberica", "21.0.13.2", LIBERICA + "21.0.12.1+1/bellsoft-jdk21.0.12.1+1-windows-amd64.msi", "21.0.12.100"),
         ("sapmachine", "21.0.13.2", SAPMACHINE + "sapmachine-21.0.13/sapmachine-jdk-21.0.13_windows-x64_bin.msi",
          "21.0.13"),
         ("openjdk", "27.0.1.3", "https://download.java.net/java/GA/jdk27.0.1.0.2/x/1/GPL/"

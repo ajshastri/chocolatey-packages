@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from chocotools import chocolatey, cli, manifest, sources, versioning
-from chocotools.sources import Release
+from chocotools.sources import Release, liberica, openjdk, sapmachine, temurin
 from conftest import FakeClient, copy_pkg
 
 # ----- scheme ------------------------------------------------------------------
@@ -82,6 +82,110 @@ def test_strip_rejects_version_without_the_fix_digits():
         versioning.strip_package_fix("21.0.12.1", 2)
     with pytest.raises(versioning.VersionError):
         versioning.strip_package_fix("21.0.12.102", 1)
+
+
+# ----- jdk_five_part packages: the fix is added (factor 1) ------------------------
+
+
+@pytest.mark.parametrize(
+    ("vendor", "major", "factor"),
+    [
+        ("liberica", 25, 1),
+        ("liberica", 11, 1),
+        ("liberica", 8, 100),  # 8u<update>+<build>: the 4th segment is the build
+        ("sapmachine", 21, 1),
+        ("openjdk", 27, 1),
+        ("temurin", 21, 100),
+        ("temurin", 8, 100),
+        ("corretto", 25, 100),
+        ("zulu", 21, 100),
+        ("graalvm", 25, 100),
+        ("wildfly", None, 100),
+    ],
+)
+def test_fix_factor(vendor, major, factor):
+    assert versioning.fix_factor(vendor, major) == factor
+
+
+def test_five_part_fix_is_added():
+    assert versioning.apply_package_fix("25.0.5.100", 1, 1) == "25.0.5.101"
+    tv = versioning.target_version
+    assert tv("25.0.5.100", 1, "25.0.5", 1) == ("25.0.5.101", True)  # 25.0.5.1, the 33 PR #44 entries
+    assert tv("27.0.1.100", 1, "27.0.1", 1) == ("27.0.1.101", True)  # openjdk 27.0.1.1
+    assert tv("25.0.5.200", 1, "25.0.5", 1) == ("25.0.5.201", True)  # next patch 25.0.5.2
+    assert tv("25.0.5.101", 1, "25.0.5", 1) == ("25.0.5.102", True)  # respin 25.0.5.1.1
+    assert tv("25.0.6.3", 1, "25.0.5", 1) == ("25.0.6.3", False)  # next line: fix cleared
+    assert versioning.strip_package_fix("25.0.5.101", 1, 1) == "25.0.5.100"
+    with pytest.raises(versioning.VersionError, match="does not carry package fix 1$"):
+        versioning.strip_package_fix("25.0.6", 1, 1)
+
+
+def test_liberica8_and_temurin_keep_the_x100_fix():
+    lib8 = versioning.fix_factor("liberica", 8)
+    assert liberica.normalize("8u514+5") == "8.0.514.5"
+    assert versioning.target_version("8.0.514.5", 1, "8.0.514", lib8) == ("8.0.514.501", True)
+    tem = versioning.fix_factor("temurin", 21)
+    assert temurin.normalize("jdk-21.0.12.1+1") == "21.0.12.1"
+    assert versioning.target_version("21.0.12.1", 1, "21.0.12", tem) == ("21.0.12.101", True)
+
+
+# Today's state of the 33 PR #44 ids: upstream A.B.C.1, package_fix 1 on A.B.C, repo A.B.C.101.
+FIVE_PART_LINES = [
+    ("liberica", 25, liberica.normalize, "25.0.5.{}+5", "25.0.5"),
+    ("liberica", 17, liberica.normalize, "17.0.21.{}+5", "17.0.21"),
+    ("sapmachine", 25, sapmachine.normalize, "sapmachine-25.0.5.{}", "25.0.5"),
+    ("sapmachine", 21, sapmachine.normalize, "sapmachine-21.0.13.{}", "21.0.13"),
+    ("openjdk", 27, openjdk.normalize, "27.0.1.{}", "27.0.1"),
+]
+
+
+def _next_line(line: str) -> str:
+    a, b, c = line.split(".")
+    return f"{a}.{b}.{int(c) + 1}"
+
+
+@pytest.mark.parametrize(("vendor", "major", "normalize", "raw", "line"), FIVE_PART_LINES)
+def test_pr44_ids_keep_their_version_and_later_releases_sort_above(vendor, major, normalize, raw, line):
+    factor = versioning.fix_factor(vendor, major)
+    assert factor == 1
+
+    def target(rest, fix=1):
+        return versioning.target_version(normalize(raw.format(rest)), fix, line if fix else None, factor)
+
+    repo = f"{line}.101"
+    assert target("1") == (repo, True)  # unchanged: nothing is republished
+    # (i) another 4-part patch
+    assert target("2") == (f"{line}.201", True)
+    assert versioning.compare_nuget(f"{line}.201", repo) > 0
+    # (ii) 5-part respin of the patch
+    assert target("1.1") == (f"{line}.102", True)
+    assert versioning.compare_nuget(f"{line}.102", repo) > 0
+    # (ii-b) respin, then the next 4-part patch on the same line: both updates, no manual work
+    respin, patch = target("1.1")[0], target("2")[0]
+    assert versioning.compare_nuget(respin, repo) > 0 and versioning.compare_nuget(patch, respin) > 0
+    # an older-ordered release published later (A.B.C.0.4 after A.B.C.1) sorts lower: sync fails closed
+    assert versioning.compare_nuget(target("0.4")[0], repo) < 0
+    # (iii) next line: 5-part first (fix cleared by sync), then the 4-part patch
+    nxt = _next_line(line)
+    raw_next = raw.replace(line, nxt)
+    first, keep = versioning.target_version(normalize(raw_next.format("0.3")), 1, line, factor)
+    assert (first, keep) == (f"{nxt}.3", False)
+    assert versioning.compare_nuget(first, repo) > 0
+    second, keep = versioning.target_version(normalize(raw_next.format("1")), None, None, factor)
+    assert (second, keep) == (f"{nxt}.100", False)
+    assert versioning.compare_nuget(second, first) > 0
+
+
+def test_five_part_fix_fails_closed():
+    with pytest.raises(versioning.VersionError, match="5th part 100"):
+        versioning.jdk_five_part("25.0.5.1.100")
+    with pytest.raises(versioning.VersionError, match="too large"):
+        versioning.jdk_five_part("25.0.5.21474836")
+    # the largest 4th part jdk_five_part accepts still takes any package fix
+    top = versioning.jdk_five_part("25.0.5.21474835.48")
+    assert versioning.apply_package_fix(top, 99, 1) == "25.0.5.2147483647"
+    with pytest.raises(versioning.VersionError, match="larger than 2147483647"):
+        versioning.apply_package_fix("25.0.5.2147483600", 99, 1)
 
 
 # ----- manifest ----------------------------------------------------------------

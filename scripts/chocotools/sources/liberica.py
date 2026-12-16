@@ -48,9 +48,10 @@ _VN = re.compile(r"^(\d+(?:\.\d+)*)\+\d+$")
 
 
 def normalize(version: str) -> str:
-    """``8u504+1`` -> ``8.0.504.1``; ``21.0.12.1+1`` -> ``21.0.12.1``; ``21.0.13.0.2+5`` -> ``21.0.13.2``.
+    """``8u504+1`` -> ``8.0.504.1``; ``21.0.12.1+1`` -> ``21.0.12.100``; ``21.0.13.0.2+5`` -> ``21.0.13.2``.
 
-    The build is dropped; a 5-part version maps with ``versioning.jdk_five_part``.
+    The build is dropped; a 4- or 5-part version maps with ``versioning.jdk_five_part``
+    (``A.B.C.D`` is read as ``A.B.C.D.0``, so ``25.0.5.1+5`` -> ``25.0.5.100``).
     """
     m = _V8.match(version)
     if m:

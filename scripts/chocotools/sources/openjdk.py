@@ -5,8 +5,9 @@
 - sha256: ``<href>.sha256``.
 - ``dir_version`` (``resolve_extras``): zip root minus ``jdk-``, used by
   ``$version`` in the install, uninstall and beforeModify scripts.
-- Version mapping: ``27`` -> ``27.0.0``; ``26.0.2.1`` stays; 5 parts map with
-  ``versioning.jdk_five_part`` (``27.0.1.0.3`` -> ``27.0.1.3``).
+- Version mapping: ``27`` -> ``27.0.0``; 4 and 5 parts map with
+  ``versioning.jdk_five_part`` (``27.0.1.0.3`` -> ``27.0.1.3``, ``26.0.2.1`` ->
+  ``26.0.2.100``, ``27.0.1.1`` -> ``27.0.1.100``).
 """
 
 from __future__ import annotations
