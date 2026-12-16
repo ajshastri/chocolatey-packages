@@ -110,6 +110,8 @@ major = 8
 image = "jdk"
 arch = ["x64"]
 frozen = false
+package_fix = 1  # ship side-by-side uninstall script, 2026-12; sync removes both lines
+package_fix_line = "8.98.0"
 notes = ""
 
 [[package]]
@@ -120,6 +122,8 @@ major = 11
 image = "jdk"
 arch = ["x64"]
 frozen = false
+package_fix = 1  # ship side-by-side uninstall script, 2026-12; sync removes both lines
+package_fix_line = "11.92.201"
 notes = ""
 
 [[package]]
@@ -130,6 +134,8 @@ major = 17
 image = "jdk"
 arch = ["x64"]
 frozen = false
+package_fix = 1  # ship side-by-side uninstall script, 2026-12; sync removes both lines
+package_fix_line = "17.70.201"
 notes = ""
 
 [[package]]
@@ -140,6 +146,8 @@ major = 21
 image = "jdk"
 arch = ["x64"]
 frozen = false
+package_fix = 1  # ship side-by-side uninstall script, 2026-12; sync removes both lines
+package_fix_line = "21.54.201"
 notes = ""
 
 [[package]]
@@ -150,6 +158,8 @@ major = 25
 image = "jdk"
 arch = ["x64"]
 frozen = false
+package_fix = 1  # ship side-by-side uninstall script, 2026-12; sync removes both lines
+package_fix_line = "25.38.201"
 notes = ""
 
 # ----- Eclipse Temurin ----------------------------------------------------------
