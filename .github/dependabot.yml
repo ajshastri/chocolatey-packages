@@ -1,0 +1,35 @@
+# Weekly version updates, one grouped PR per ecosystem. Dependabot PRs run
+# ci.yaml only: they touch .github/workflows/ or pyproject.toml/uv.lock, which
+# publish.yaml's push paths do not match. `labels: []` because the repo has
+# none of Dependabot's default labels and they should not be auto-created.
+version: 2
+updates:
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "06:00"
+    groups:
+      github-actions:
+        patterns:
+          - "*"
+    commit-message:
+      prefix: "ci"
+    labels: []
+    open-pull-requests-limit: 5
+
+  - package-ecosystem: "uv"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "06:00"
+    groups:
+      uv:
+        patterns:
+          - "*"
+    commit-message:
+      prefix: "deps"
+    labels: []
+    open-pull-requests-limit: 5

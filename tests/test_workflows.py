@@ -87,3 +87,28 @@ def test_publish_push_trigger_ignores_tests_and_scripts():
 def test_publish_has_no_concurrency_group():
     """A shared group would cancel pending runs while one waits for approval."""
     assert "concurrency:" not in (WORKFLOWS / "publish.yaml").read_text(encoding="utf-8")
+
+
+def dependabot_updates(path: Path) -> dict[str, str]:
+    """package-ecosystem -> the text of its ``updates:`` entry (no YAML parser in the stdlib)."""
+    text = path.read_text(encoding="utf-8")
+    assert "\t" not in text
+    assert re.search(r"^version: 2$", text, re.M)
+    body = text.split("\nupdates:\n", 1)[1]
+    entries: dict[str, str] = {}
+    for block in re.split(r"^  - ", body, flags=re.M)[1:]:
+        ecosystem = re.match(r'package-ecosystem: "([a-z-]+)"\n', block).group(1)
+        assert ecosystem not in entries, ecosystem
+        entries[ecosystem] = block
+    return entries
+
+
+def test_dependabot_updates_actions_and_uv_weekly_in_groups():
+    updates = dependabot_updates(WORKFLOWS.parent / "dependabot.yml")
+    assert set(updates) == {"github-actions", "uv"}
+    for ecosystem, prefix in (("github-actions", "ci"), ("uv", "deps")):
+        block = updates[ecosystem]
+        assert re.search(r'^    directory: "/"$', block, re.M), ecosystem
+        assert re.search(r'^      interval: "weekly"$', block, re.M), ecosystem
+        assert re.search(r'^    groups:\n      [a-z-]+:\n        patterns:\n          - "\*"$', block, re.M), ecosystem
+        assert re.search(rf'^    commit-message:\n      prefix: "{prefix}"$', block, re.M), ecosystem
