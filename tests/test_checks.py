@@ -259,10 +259,12 @@ def test_validate_package_runs_uninstall_rule(tmp_path):
     shutil.copytree(PKG_FIXTURES / "zulu-8", tmp_path / "zulu-8")
     p = pkg(id="zulu8", folder="zulu-8", vendor="zulu", major=8)
     tools = tmp_path / "zulu-8/tools"
-    (tools / "chocolateyuninstall.ps1").write_bytes(uninstall_script("Azul Zulu JDK 8.*, 64-bit", "8"))
+    assert checks.validate_package(tmp_path, p).errors == []  # real fixture files
+    (tools / ".skipAutoUninstall").unlink()
     assert checks.validate_package(tmp_path, p).errors == [
         "tools/.skipAutoUninstall is missing (Chocolatey's auto-uninstaller could remove another major's build)"]
     (tools / ".skipAutoUninstall").write_bytes(b"")
+    (tools / "chocolateyuninstall.ps1").write_bytes(uninstall_script("Azul Zulu JDK 8.*, 64-bit", "8"))
     assert checks.validate_package(tmp_path, p).errors == []
     moved = pkg(id="zulu8", folder="zulu-8", vendor="zulu", major=25)
     assert checks.validate_package(tmp_path, moved).errors == [
@@ -272,6 +274,86 @@ def test_validate_package_runs_uninstall_rule(tmp_path):
     (tools / "chocolateyuninstall.ps1").write_bytes(uninstall_script("Zulu 8", "8"))
     assert checks.validate_package(tmp_path, p).errors == [
         "tools/chocolateyuninstall.ps1: $softwareName is ['Zulu 8'], expected 'Azul Zulu JDK 8.*, 64-bit'"]
+
+
+# The stock Chocolatey MSI uninstall script the Zulu packages shipped before the side-by-side script.
+STOCK_MSI_UNINSTALL = (
+    "$ErrorActionPreference = 'Stop'\r\n"
+    "$packageArgs = @{\r\n"
+    "  packageName   = $env:ChocolateyPackageName\r\n"
+    "  softwareName  = 'Zulu 11*'\r\n"
+    "  fileType      = 'MSI'\r\n"
+    "  silentArgs    = \"/x\"\r\n"
+    "  validExitCodes= @(0, 3010, 1605, 1614, 1641)\r\n"
+    "}\r\n"
+    "[array]$key = Get-UninstallRegistryKey -SoftwareName $packageArgs['softwareName']\r\n"
+).encode()
+ZULU = {n: pkg(id=f"zulu{n}", folder=f"zulu-{n}", vendor="zulu", major=n, image="jdk") for n in (7, 8, 11, 25)}
+
+
+@pytest.mark.parametrize(
+    "p, required",
+    [
+        (ZULU[8], True),
+        (ZULU[25], True),
+        (pkg(vendor="zulu", major=7, frozen=True), False),
+        (pkg(vendor="temurin", major=21), False),
+        (pkg(vendor="corretto", major=8), False),
+    ],
+)
+def test_requires_side_by_side_uninstall(p, required):
+    assert checks.requires_side_by_side_uninstall(p) is required
+
+
+def test_zulu_uninstall_rule_real_script_passes():
+    for major in (8, 11, 25):
+        script = uninstall_script(f"Azul Zulu JDK {major}.*, 64-bit", str(major))
+        assert checks.check_uninstall(ZULU[major], {checks.UNINSTALL_SCRIPT: script, **SKIP}) == []
+
+
+def test_zulu_uninstall_rule_missing_script_fails():
+    errors = checks.check_uninstall(ZULU[11], SKIP)
+    assert errors == ["tools/chocolateyuninstall.ps1 is missing (a Zulu package needs the side-by-side "
+                      "uninstall script with $major = '11')"]
+
+
+def test_zulu_uninstall_rule_stock_script_fails():
+    errors = checks.check_uninstall(ZULU[11], {checks.UNINSTALL_SCRIPT: STOCK_MSI_UNINSTALL, **SKIP})
+    assert errors == ["tools/chocolateyuninstall.ps1: $major is not set (a Zulu package needs the side-by-side "
+                      "uninstall script with $major = '11')"]
+
+
+def test_zulu_uninstall_rule_wrong_major_fails():
+    files = {checks.UNINSTALL_SCRIPT: uninstall_script("Azul Zulu JDK 21.*, 64-bit", "21"), **SKIP}
+    assert checks.check_uninstall(ZULU[11], files) == [
+        "tools/chocolateyuninstall.ps1: $major is ['21'], manifest major is 11",
+        "tools/chocolateyuninstall.ps1: $softwareName is ['Azul Zulu JDK 21.*, 64-bit'], "
+        "expected 'Azul Zulu JDK 11.*, 64-bit'"]
+    only_major = {checks.UNINSTALL_SCRIPT: uninstall_script("Azul Zulu JDK 11.*, 64-bit", "21"), **SKIP}
+    assert checks.check_uninstall(ZULU[11], only_major) == [
+        "tools/chocolateyuninstall.ps1: $major is ['21'], manifest major is 11"]
+
+
+def test_zulu_uninstall_rule_missing_skip_file_fails():
+    files = {checks.UNINSTALL_SCRIPT: uninstall_script("Azul Zulu JDK 8.*, 64-bit", "8")}
+    errors = checks.check_uninstall(ZULU[8], files)
+    assert len(errors) == 1 and errors[0].startswith("tools/.skipAutoUninstall is missing")
+
+
+def test_frozen_zulu_needs_no_uninstall_script():
+    frozen = pkg(id="zulu7", folder="zulu-7", vendor="zulu", major=7, image="jdk", frozen=True)
+    assert checks.check_uninstall(frozen, {}) == []
+    assert checks.check_uninstall(frozen, {checks.UNINSTALL_SCRIPT: STOCK_MSI_UNINSTALL}) == []
+
+
+def test_validate_package_requires_zulu_uninstall_script(tmp_path):
+    shutil.copytree(PKG_FIXTURES / "zulu-8", tmp_path / "zulu-8")
+    (tmp_path / "zulu-8/tools/chocolateyuninstall.ps1").unlink()
+    errors = checks.validate_package(tmp_path, ZULU[8]).errors
+    assert errors == ["tools/chocolateyuninstall.ps1 is missing (a Zulu package needs the side-by-side "
+                      "uninstall script with $major = '8')"]
+    frozen = pkg(id="zulu8", folder="zulu-8", vendor="zulu", major=8, image="jdk", frozen=True)
+    assert checks.validate_package(tmp_path, frozen).errors == []
 
 
 def test_validate_package_denylist_and_overrides(tmp_path):
