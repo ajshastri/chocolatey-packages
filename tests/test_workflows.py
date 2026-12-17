@@ -62,6 +62,42 @@ def test_jobs_have_room_for_a_chocolatey_feed_outage():
         assert re.search(rf"^    timeout-minutes: {minutes}$", block, re.M), (name, job)
 
 
+def steps(job: str) -> list[str]:
+    """The text of each step (``      - `` items under ``    steps:``) in a job block."""
+    body = job.split("\n    steps:\n", 1)[1]
+    return ["      - " + block for block in re.split(r"^      - ", body, flags=re.M)[1:]]
+
+
+def step_name(step: str) -> str:
+    m = re.search(r"^      - name: (.+)$", step, re.M) or re.search(r"^      - uses: (\S+)", step, re.M)
+    return m.group(1)
+
+
+def test_sync_checkout_does_not_persist_credentials():
+    """The PAT must not sit in .git/config for chocotools/uv steps (audit M-4)."""
+    checkout = steps(jobs(WORKFLOWS / "sync.yaml")["sync"])[0]
+    assert step_name(checkout).startswith("actions/checkout@")
+    assert re.search(r"^          persist-credentials: false$", checkout, re.M)
+    assert "token:" not in checkout
+
+
+def test_sync_gh_pat_only_in_the_gh_and_push_steps():
+    sync_steps = {step_name(s): s for s in steps(jobs(WORKFLOWS / "sync.yaml")["sync"])}
+    with_pat = {name for name, s in sync_steps.items() if "secrets.GH_PAT" in s}
+    assert with_pat == {"Find open sync PR", "Commit, push and open PR"}
+    for name in with_pat:
+        assert re.search(r"^          GH_TOKEN: \$\{\{ secrets\.GH_PAT \}\}$", sync_steps[name], re.M), name
+    assert "GH_PAT" not in sync_steps["Sync"] and "GH_TOKEN" not in sync_steps["Sync"]
+    # git push authenticates through gh's credential helper, set up before the first push
+    push = sync_steps["Commit, push and open PR"]
+    first_push = re.search(r"^ +git push ", push, re.M)
+    assert first_push and re.search(r"^ +gh auth setup-git$", push[:first_push.start()], re.M)
+    # every other git command is local: no fetch/pull/push/ls-remote outside the push step
+    for name, s in sync_steps.items():
+        if name != "Commit, push and open PR":
+            assert not re.search(r"\bgit (?:-c \S+ )*(?:push|fetch|pull|ls-remote|remote)\b", s), name
+
+
 def push_paths(path: Path) -> list[str]:
     """The ``on.push.paths`` list, in order (quoted ``- "..."`` items)."""
     text = path.read_text(encoding="utf-8")
