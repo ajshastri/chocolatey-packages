@@ -19,7 +19,9 @@ Comparison pads with zeros, so ``21.52.203.0`` equals ``21.52.203``.
   because joining is ambiguous there (``1.10`` and ``11.0`` both give ``110``).
 - Liberica, SapMachine, OpenJDK (``jdk_five_part``): ``A.B.C.P.E`` ->
   ``A.B.C.(P*100+E)`` (``21.0.13.0.2`` -> ``21.0.13.2``, ``21.0.13.1.1`` ->
-  ``21.0.13.101``); ``E >= 100`` fails.
+  ``21.0.13.101``); ``E >= 100`` fails. A 4-part ``A.B.C.D`` is read as
+  ``A.B.C.D.0`` (JEP 322 orders them equal), so ``25.0.5.1`` -> ``25.0.5.100``
+  sorts above ``25.0.5.0.3`` -> ``25.0.5.3``, as it does upstream.
 - The vendor ``normalize`` and the ``_URL_RULES`` entry use the same mapping,
   so ``validate`` compares the URL in the form sync writes.
 - ``sync`` fails a package whose mapped version equals the repo version while
@@ -34,6 +36,15 @@ Upstream already uses the 4th segment (Temurin ``21.0.12.1``), so the fix
 follows Chocolatey's "add two zeroes" rule: the 4th segment becomes
 ``P * 100 + N``, where ``P`` is the upstream 4th segment (0 if absent).
 
+For the ``jdk_five_part`` packages (``JDK_FIVE_PART_VENDORS``: Liberica 11+,
+SapMachine, OpenJDK) the mapping already reserves the two low digits of the
+4th segment for the vendor's 5th part, so the fix is added instead
+(``A.B.C.(P*100+E+N)``, ``fix_factor`` 1): ``25.0.5.1`` -> ``25.0.5.100``,
+with fix 1 ``25.0.5.101``; a respin ``25.0.5.1.1`` -> ``25.0.5.102``; the next
+patch ``25.0.5.2`` -> ``25.0.5.201``. Liberica 8 (``8u<update>+<build>``)
+keeps factor 100, because its 4th segment is the build (``8.0.514.5`` + 1 ->
+``8.0.514.501``; ``+1`` would give ``8.0.514.6``, the next build).
+
 The fix is declared for one line with ``package_fix_line = "A.B.C"``. While
 it is set, *every* upstream version on that line keeps the two-digit suffix,
 so a later upstream respin still sorts above the fix:
@@ -46,6 +57,9 @@ upstream                   package_fix = 1          why it is safe
 ``21.0.13`` (next update)  ``21.0.13`` (fix cleared) ``13 > 12`` in the 3rd segment
 ``8.504.1`` (Temurin 8)    ``8.504.1.1``            ``8.504.1.1 > 8.504.1``
 ``25.0.4.10.1`` Corretto   ``25.0.4.10101``         ``10101 > 101``; respin ``.10.2`` -> ``10201``
+``25.0.5.1`` SapMachine    ``25.0.5.101``           mapped ``25.0.5.100`` + 1 (factor 1)
+``25.0.5.1.1`` (respin)    ``25.0.5.102``           ``102 > 101``
+``25.0.5.2`` (patch)       ``25.0.5.201``           ``201 > 102``
 =========================  =======================  ============================
 
 ``sync`` clears ``package_fix`` and ``package_fix_line`` from the manifest,
@@ -79,6 +93,9 @@ __all__ = [
     "FIVE_PART_FACTOR",
     "graalvm_tag",
     "FIX_FACTOR",
+    "MAX_SEGMENT",
+    "JDK_FIVE_PART_VENDORS",
+    "fix_factor",
     "apply_package_fix",
     "strip_package_fix",
     "same_line",
@@ -90,6 +107,9 @@ MAX_PARTS = 4
 FIX_FACTOR = 100
 MAX_PACKAGE_FIX = FIX_FACTOR - 1
 FIVE_PART_FACTOR = 100  # jdk_five_part: A.B.C.P.E -> A.B.C.(P*100+E)
+MAX_SEGMENT = 2**31 - 1  # NuGet / System.Version part limit
+# vendors whose normalize and URL rule use jdk_five_part (Liberica 8 uses 8u<update>+<build>)
+JDK_FIVE_PART_VENDORS = frozenset({"liberica", "sapmachine", "openjdk"})
 _NUMERIC = re.compile(r"^\d+(\.\d+)*$")
 
 
@@ -227,24 +247,27 @@ def jdk_five_part(version: str) -> str:
     """Map a Liberica, SapMachine or OpenJDK version of up to 5 parts to a package version.
 
     5 parts ``A.B.C.P.E`` become ``A.B.C.(P*100+E)``, i.e. ``P`` and ``E`` joined
-    with ``E`` written as two digits, so the order holds for any ``E`` up to 99:
+    with ``E`` written as two digits, so the order holds for any ``E`` up to 99.
+    4 parts ``A.B.C.D`` are read as ``A.B.C.D.0`` (JEP 322: the same version,
+    written without the trailing zero), so they become ``A.B.C.(D*100)``:
 
-    =================  ================  ================================================
-    upstream           package version   note
-    =================  ================  ================================================
-    ``21.0.13.0.2``    ``21.0.13.2``     Liberica/SapMachine 21, Oct 2026
-    ``27.0.1.0.3``     ``27.0.1.3``      OpenJDK 27 respin; ``27.0.1.0.2`` -> ``27.0.1.2``
-    ``21.0.10.0.1``    ``21.0.10.1``     SapMachine 21, Feb 2026
-    ``21.0.13.1.1``    ``21.0.13.101``   ``P`` = 1: ``1`` + ``01``
-    ``21.0.13.0.100``  ``VersionError``  ``E`` >= 100 cannot be written in two digits
-    =================  ================  ================================================
+    ====================  ==================  =============================================
+    upstream              package version     note
+    ====================  ==================  =============================================
+    ``21.0.13.0.2``       ``21.0.13.2``       Liberica/SapMachine 21, Oct 2026
+    ``27.0.1.0.3``        ``27.0.1.3``        OpenJDK 27 respin; ``27.0.1.0.2`` -> ``27.0.1.2``
+    ``21.0.10.0.1``       ``21.0.10.1``       SapMachine 21, Feb 2026
+    ``25.0.5.1``          ``25.0.5.100``      JDK patch after ``25.0.5.0.3`` -> ``25.0.5.3``
+    ``27.0.1.1``          ``27.0.1.100``      OpenJDK 27, Nov 2026
+    ``26.0.2.1``          ``26.0.2.100``      OpenJDK 26
+    ``21.0.13.1.1``       ``21.0.13.101``     ``P`` = 1: ``1`` + ``01``, above ``21.0.13.1``
+    ``21.0.13``           ``21.0.13``         3 parts unchanged (``27`` -> ``27.0.0``)
+    ``21.0.13.0.100``     ``VersionError``    ``E`` >= 100 cannot be written in two digits
+    ``21.0.13.21474836``  ``VersionError``    ``D*100`` (plus a package fix) exceeds int32
+    ====================  ==================  =============================================
 
-    4 parts and fewer pass through ``format`` unchanged (``21.0.12.1``, ``27`` ->
-    ``27.0.0``). Non-numeric parts or more than 5 parts raise ``VersionError``.
-    Known limit: a 4-part version after a 5-part one on the same ``A.B.C``
-    (``21.0.13.0.2`` -> ``21.0.13.2``, then ``21.0.13.1``) sorts lower; sync
-    fails closed on that (``upstream ... is lower than repo``) and
-    ``package_fix`` resolves it.
+    So the package order equals the upstream (JEP 322) order. Non-numeric parts
+    or more than 5 parts raise ``VersionError``.
     """
     text = version.strip() if isinstance(version, str) else ""
     if not text or not _NUMERIC.match(text):
@@ -252,11 +275,13 @@ def jdk_five_part(version: str) -> str:
     parts = [int(p) for p in text.split(".")]
     if len(parts) > MAX_PARTS + 1:
         raise VersionError(f"more than {MAX_PARTS + 1} parts: {version!r}")
-    if len(parts) == MAX_PARTS + 1:
-        p, e = parts[3], parts[4]
+    if len(parts) >= MAX_PARTS:
+        p, e = parts[3], (parts[4] if len(parts) == MAX_PARTS + 1 else 0)
         if e >= FIVE_PART_FACTOR:
             raise VersionError(f"5th part {e} of {version!r} is {FIVE_PART_FACTOR} or more; "
                                f"A.B.C.P.E -> A.B.C.(P*{FIVE_PART_FACTOR}+E) needs E <= {FIVE_PART_FACTOR - 1}")
+        if p * FIVE_PART_FACTOR + e > MAX_SEGMENT - MAX_PACKAGE_FIX:
+            raise VersionError(f"4th part {p} of {version!r} is too large for A.B.C.(P*{FIVE_PART_FACTOR}+E)")
         parts = parts[:3] + [p * FIVE_PART_FACTOR + e]
     return format(parts)
 
@@ -274,27 +299,47 @@ def _four(version: str) -> list[int]:
     return parts + [0] * (MAX_PARTS - len(parts))
 
 
-def apply_package_fix(upstream: str, fix: int) -> str:
-    """``A.B.C[.P]`` + fix ``N`` -> ``A.B.C.(P*100+N)``.
+def fix_factor(vendor: str, major: int | None) -> int:
+    """The factor ``package_fix`` multiplies the upstream 4th segment by.
 
-    ``21.0.12.1`` + 1 -> ``21.0.12.101``; ``8.504.1`` + 1 -> ``8.504.1.1``.
+    1 for the ``jdk_five_part`` packages (``JDK_FIVE_PART_VENDORS``) except
+    Liberica 8, whose 4th segment is the build: their mapped 4th segment
+    already holds the vendor's 5th part in its two low digits, so the fix is
+    added (``25.0.5.100`` + 1 -> ``25.0.5.101``). ``FIX_FACTOR`` (100) for every
+    other vendor (Temurin ``21.0.12.1`` + 1 -> ``21.0.12.101``).
+    """
+    if vendor in JDK_FIVE_PART_VENDORS and not (vendor == "liberica" and major == 8):
+        return 1
+    return FIX_FACTOR
+
+
+def apply_package_fix(upstream: str, fix: int, factor: int = FIX_FACTOR) -> str:
+    """``A.B.C[.P]`` + fix ``N`` -> ``A.B.C.(P*factor+N)``.
+
+    Factor 100: ``21.0.12.1`` + 1 -> ``21.0.12.101``; ``8.504.1`` + 1 -> ``8.504.1.1``.
+    Factor 1 (``fix_factor``): ``25.0.5.100`` + 1 -> ``25.0.5.101``.
     """
     _check_fix(fix)
     parts = _four(upstream)
-    parts[3] = parts[3] * FIX_FACTOR + fix
+    parts[3] = parts[3] * factor + fix
+    if parts[3] > MAX_SEGMENT:
+        raise VersionError(f"package fix {fix} of {upstream} makes the 4th segment larger than {MAX_SEGMENT}")
     return format(parts)
 
 
-def strip_package_fix(version: str, fix: int) -> str:
-    """Inverse of ``apply_package_fix``: ``21.0.12.101`` (fix 1) -> ``21.0.12.1``.
+def strip_package_fix(version: str, fix: int, factor: int = FIX_FACTOR) -> str:
+    """Inverse of ``apply_package_fix``: ``21.0.12.101`` (fix 1) -> ``21.0.12.1``;
+    with factor 1, ``25.0.5.101`` (fix 1) -> ``25.0.5.100``.
 
-    Raises ``VersionError`` if the 4th segment does not end in the fix digits.
+    Raises ``VersionError`` if the version cannot carry the fix (4th segment
+    not ending in the fix digits for factor 100, or below the fix for factor 1).
     """
     _check_fix(fix)
     parts = _four(version)
-    if parts[3] % FIX_FACTOR != fix:
-        raise VersionError(f"version {version} does not carry package fix {fix} (4th segment must end in {fix:02d})")
-    parts[3] //= FIX_FACTOR
+    if parts[3] < fix or (parts[3] - fix) % factor:
+        hint = f" (4th segment must end in {fix:02d})" if factor == FIX_FACTOR else ""
+        raise VersionError(f"version {version} does not carry package fix {fix}{hint}")
+    parts[3] = (parts[3] - fix) // factor
     return format(parts)
 
 
@@ -303,7 +348,8 @@ def same_line(a: str, b: str) -> bool:
     return _four(a)[:3] == _four(b)[:3]
 
 
-def target_version(upstream: str, fix: int | None, line: str | None) -> tuple[str, bool]:
+def target_version(upstream: str, fix: int | None, line: str | None,
+                   factor: int = FIX_FACTOR) -> tuple[str, bool]:
     """The version sync should hold for ``upstream``, and whether ``package_fix`` still applies.
 
     ``line`` is ``package_fix_line``, the ``A.B.C`` the fix was declared for.
@@ -312,7 +358,8 @@ def target_version(upstream: str, fix: int | None, line: str | None) -> tuple[st
     never gets the fix carried over.
 
     - no fix: ``(upstream, False)``
-    - fix set and ``upstream`` is on ``line``: ``(apply_package_fix(upstream, fix), True)``
+    - fix set and ``upstream`` is on ``line``: ``(apply_package_fix(upstream, fix, factor), True)``;
+      ``factor`` is ``fix_factor(vendor, major)``
     - fix set and ``upstream`` is on another ``A.B.C``: ``(upstream, False)``;
       the caller clears ``package_fix`` and ``package_fix_line`` from the manifest.
     """
@@ -322,7 +369,7 @@ def target_version(upstream: str, fix: int | None, line: str | None) -> tuple[st
         raise VersionError("package_fix is set without package_fix_line")
     if not same_line(upstream, line):
         return upstream, False
-    return apply_package_fix(upstream, fix), True
+    return apply_package_fix(upstream, fix, factor), True
 
 
 # ----- version carried by a download URL ------------------------------------------
@@ -371,10 +418,10 @@ _URL_RULES = {
     "zulu": [(re.compile(rf"/zulu{_V}-ca-"), lambda m: m[1])],
     "liberica": [
         (re.compile(r"/download/8u(\d+)\+(\d+)/"), lambda m: f"8.0.{int(m[1])}.{int(m[2])}"),
-        # 21.0.12.1+1 -> 21.0.12.1; 21.0.13.0.2+5 -> 21.0.13.2 (jdk_five_part)
+        # 21.0.12.1+1 -> 21.0.12.100; 21.0.13.0.2+5 -> 21.0.13.2 (jdk_five_part)
         (re.compile(rf"/download/{_V}\+\d+/"), lambda m: jdk_five_part(m[1])),
     ],
-    # sapmachine-21.0.12.1 -> 21.0.12.1; sapmachine-21.0.13.0.2 -> 21.0.13.2 (jdk_five_part)
+    # sapmachine-21.0.12.1 -> 21.0.12.100; sapmachine-21.0.13.0.2 -> 21.0.13.2 (jdk_five_part)
     "sapmachine": [(re.compile(rf"/download/sapmachine-{_V}/"), lambda m: jdk_five_part(m[1]))],
     "graalvm": [
         # graal-<tag>/graalvm-community-jdk-<M>i<I>-<M>.0.<rest>_: see graalvm_tag
@@ -384,7 +431,8 @@ _URL_RULES = {
         # jdk-21.0.2 for the old CE builds
         (re.compile(rf"/download/jdk-{_V}/"), lambda m: m[1]),
     ],
-    # openjdk-27_windows -> 27.0.0, openjdk-26.0.2_windows -> 26.0.2, openjdk-27.0.1.0.3_windows -> 27.0.1.3
+    # openjdk-27_windows -> 27.0.0, openjdk-26.0.2_windows -> 26.0.2, openjdk-27.0.1.0.3_windows -> 27.0.1.3,
+    # openjdk-27.0.1.1_windows -> 27.0.1.100 (jdk_five_part)
     "openjdk": [(re.compile(rf"/openjdk-{_V}_windows"), lambda m: jdk_five_part(m[1]))],
     "jmc": [(re.compile(rf"/jmc-{_V}_windows"), lambda m: m[1])],
     "mvnd": [(re.compile(rf"/download/v?{_V}/maven-mvnd-"), lambda m: m[1])],

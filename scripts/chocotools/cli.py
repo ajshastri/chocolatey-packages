@@ -357,7 +357,8 @@ def sync_package(root: Path, pkg: Package, client: Client, dry_run: bool) -> Syn
         row.status, row.message = "failed", f"repo version {current!r} is not a valid version"
         return row
     try:
-        target, keep_fix = versioning.target_version(release.version, pkg.package_fix, pkg.package_fix_line)
+        target, keep_fix = versioning.target_version(
+            release.version, pkg.package_fix, pkg.package_fix_line, versioning.fix_factor(pkg.vendor, pkg.major))
     except versioning.VersionError as exc:
         row.status, row.message = "failed", f"package fix: {exc}"
         return row
@@ -757,7 +758,8 @@ def compare_row(root: Path, pkg: Package, client: Client) -> dict:
         row["status"] = "behind"
     else:
         try:
-            target, keep_fix = versioning.target_version(row["source"], pkg.package_fix, pkg.package_fix_line)
+            target, keep_fix = versioning.target_version(
+                row["source"], pkg.package_fix, pkg.package_fix_line, versioning.fix_factor(pkg.vendor, pkg.major))
         except versioning.VersionError as exc:
             row["status"] = f"error: package fix: {exc}"
             return row

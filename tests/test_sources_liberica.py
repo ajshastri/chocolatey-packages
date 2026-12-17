@@ -14,7 +14,7 @@ def digest_for(tag_file: str, name: str) -> str:
 
 def test_liberica21_std_picks_cspu(fake_client):
     r = liberica.fetch(pkg(vendor="liberica", major=21, image="jdk", variant="std"), client=fake_client)
-    assert r.version == "21.0.12.1"
+    assert r.version == "21.0.12.100"  # 4-part 21.0.12.1 read as 21.0.12.1.0 (jdk_five_part)
     assert r.version_raw == "21.0.12.1+1"
     name = "bellsoft-jdk21.0.12.1+1-windows-amd64.msi"
     assert r.urls["x64"] == f"https://github.com/bell-sw/Liberica/releases/download/21.0.12.1+1/{name}"
@@ -24,7 +24,7 @@ def test_liberica21_std_picks_cspu(fake_client):
 
 def test_liberica17_lite_restored_from_bellsoft(fake_client):
     r = liberica.fetch(pkg(vendor="liberica", major=17, image="jdk", variant="lite"), client=fake_client)
-    assert r.version == "17.0.20.1"
+    assert r.version == "17.0.20.100"
     assert r.urls["x64"].endswith("bellsoft-jdk17.0.20.1+1-windows-amd64-lite.msi")
 
 

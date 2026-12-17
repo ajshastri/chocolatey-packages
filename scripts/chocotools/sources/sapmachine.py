@@ -35,9 +35,10 @@ _TAG = re.compile(r"^sapmachine-(\d+(?:\.\d+)*)(?:\+\d+)?$")
 
 
 def normalize(tag: str) -> str:
-    """``sapmachine-21.0.12.1`` -> ``21.0.12.1``; ``sapmachine-21.0.13.0.2`` -> ``21.0.13.2``.
+    """``sapmachine-21.0.12.1`` -> ``21.0.12.100``; ``sapmachine-21.0.13.0.2`` -> ``21.0.13.2``.
 
-    A 5-part version maps with ``versioning.jdk_five_part``.
+    A 4- or 5-part version maps with ``versioning.jdk_five_part`` (``A.B.C.D`` is
+    read as ``A.B.C.D.0``, so ``sapmachine-25.0.5.1`` -> ``25.0.5.100``).
     """
     m = _TAG.match(tag)
     if not m:

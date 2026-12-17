@@ -10,7 +10,7 @@ from conftest import FakeClient, pkg
 @pytest.mark.parametrize("major, image", [(21, "jdk"), (21, "jre")])
 def test_sapmachine21(fake_client, major, image):
     r = sapmachine.fetch(pkg(vendor="sapmachine", major=major, image=image), client=fake_client)
-    assert r.version == "21.0.12.1"
+    assert r.version == "21.0.12.100"  # 4-part 21.0.12.1 read as 21.0.12.1.0 (jdk_five_part)
     assert r.urls["x64"] == (
         f"https://github.com/SAP/SapMachine/releases/download/sapmachine-21.0.12.1/"
         f"sapmachine-{image}-21.0.12.1_windows-x64_bin.msi"
@@ -20,7 +20,7 @@ def test_sapmachine21(fake_client, major, image):
 
 def test_sapmachine17(fake_client):
     r = sapmachine.fetch(pkg(vendor="sapmachine", major=17, image="jdk"), client=fake_client)
-    assert r.version == "17.0.20.1"
+    assert r.version == "17.0.20.100"
 
 
 def test_pinned_11_0_25_uses_sha256_txt_fallback(fake_client):

@@ -12,9 +12,10 @@
   repo version and Chocolatey's approved version.
 - URL/version consistency: every install-script URL must carry the nuspec
   version in the vendor's own form (``versioning.url_version``). With
-  ``package_fix`` the fix suffix is stripped first (``21.0.12.101`` -> URL
-  ``21.0.12.1``); a nuspec that is not on ``package_fix_line`` is reported as
-  a stale fix. Frozen packages are checked too. ``URL_VERSION_EXCEPTIONS``
+  ``package_fix`` the fix suffix is stripped first (Temurin ``21.0.12.101`` -> URL
+  ``21.0.12.1``; with ``versioning.fix_factor`` 1, SapMachine ``25.0.5.101`` ->
+  URL ``25.0.5.100``, i.e. ``sapmachine-25.0.5.1``); a nuspec that is not on
+  ``package_fix_line`` is reported as a stale fix. Frozen packages are checked too. ``URL_VERSION_EXCEPTIONS``
   pins the one known historical mismatch to its exact version, so a later
   hand edit of that package still fails.
 - Nuspec metadata (Chocolatey package validator rules): an empty or missing
@@ -187,7 +188,8 @@ def check_url_version(pkg: Package, version: str, url: str, label: str = "URL") 
                 f"package_fix_line from packages.toml"]
     if pkg.package_fix and expected == version:
         try:
-            expected = versioning.strip_package_fix(version, pkg.package_fix)
+            expected = versioning.strip_package_fix(version, pkg.package_fix,
+                                                    versioning.fix_factor(pkg.vendor, pkg.major))
         except versioning.VersionError as exc:
             return [f"{label}: {exc} (run sync to apply package_fix)"]
     try:
