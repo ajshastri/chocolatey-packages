@@ -92,7 +92,7 @@ def test_mvnd_literal_dir_skips_urls():
     assert b"/download/1.0.6/maven-mvnd-1.0.6-windows-amd64.zip" in new
     assert b"$targetDir\\maven-mvnd-1.0.7-windows-amd64\\bin" in new
     un = pkg_bytes("mvndaemon", "tools/chocolateyuninstall.ps1")
-    assert isc.get_mvnd_dirs(un) == ["maven-mvnd-1.0.5-windows-amd64"]
+    assert isc.get_mvnd_dirs(un) == ["maven-mvnd-1.0.6-windows-amd64"]
     with pytest.raises(isc.ScriptError):
         isc.set_mvnd_dir(old, "not-a-dir")
 

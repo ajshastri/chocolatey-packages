@@ -40,10 +40,12 @@ def env(tmp_path, monkeypatch):
     # "hang": choco subcommands that run past their timeout (TimeoutExpired with the output so far)
     # "pushes": per-call choco push results (exit code, stdout) consumed in order; "hang" times that call out
     state = {"cmds": [], "status": "", "approved": "8.90.0.1", "fail": set(), "output": {}, "hang": set(),
-             "timeouts": {}, "pushes": []}
+             "timeouts": {}, "pushes": [], "envs": []}
 
-    def fake_run(cmd, *, cwd=None, timeout=None):
+    def fake_run(cmd, *, cwd=None, timeout=None, env=None):
         state["cmds"].append(list(cmd))
+        if cmd[0] == "choco":
+            state["envs"].append((cmd[1], env))  # env None: the child inherits os.environ
         if cmd[:2] == ["choco", "push"] and state["pushes"]:
             code, stdout = state["pushes"].pop(0)
             if code == "hang":
@@ -299,6 +301,35 @@ def test_key_is_redacted_from_choco_output(env, monkeypatch, capsys):
     assert "echoing *** from an install script" in out
     assert "Attempting to push with key ***" in out and "-k ***" in out
     assert "FAIL  zulu8: choco push zulu8 8.96.0.205 failed (exit 1)\n" in out and "401 for ***" in out
+
+
+def test_only_push_gets_the_key_in_its_environment(env, monkeypatch, capsys):
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    monkeypatch.setenv("CHOCO_KEY", "secret-key")
+    env["output"] = {"install": ("an install script printed secret-key", ""), "push": ("pushed with secret-key", "")}
+    assert run(env, "--id", "zulu8") == 0
+    assert [sub for sub, _ in env["envs"]] == ["pack", "install", "uninstall", "push"]
+    for sub, child_env in env["envs"]:
+        if sub == "push":
+            assert child_env is None  # inherits os.environ, which holds the key
+        else:
+            assert child_env is not None and "CHOCO_KEY" not in child_env
+            assert child_env["GITHUB_ACTIONS"] == "true"  # the rest of the environment is kept
+    push = next(c for c in env["cmds"] if c[:2] == ["choco", "push"])
+    assert push[push.index("-k") + 1] == "secret-key"
+    out = capsys.readouterr().out
+    assert "secret-key" not in out and "-k ***" in out
+    assert "an install script printed ***" in out and "pushed with ***" in out
+
+
+def test_run_passes_the_scrubbed_environment_to_the_child(monkeypatch):
+    monkeypatch.setenv("CHOCO_KEY", "secret-key")
+    script = "import os; print(os.environ.get('CHOCO_KEY', 'absent'))"
+    for timeout in (None, 60):  # subprocess.run and the Popen path
+        proc = cli._run([sys.executable, "-c", script], timeout=timeout, env=cli.choco_env(["choco", "install"]))
+        assert proc.stdout.strip() == "absent"
+    assert cli.choco_env(["choco", "push", "x"]) is None
+    assert "CHOCO_KEY" not in cli.choco_env(["choco", "pack", "x"])
 
 
 def test_redact_covers_key_argument_without_env(monkeypatch):

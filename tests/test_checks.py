@@ -85,6 +85,23 @@ def test_validate_package_real_files(tmp_path):
     assert "x86 URL equals the x64 URL" in errors
 
 
+def test_mvnd_scripts_must_name_the_installed_folder(tmp_path):
+    shutil.copytree(PKG_FIXTURES / "mvndaemon", tmp_path / "mvndaemon")
+    p = pkg(id="mvndaemon", folder="mvndaemon", vendor="mvnd", major=None)
+    assert checks.validate_package(tmp_path, p).errors == []
+    # a hand edit that bumps the install script but not the cleanup scripts (audit I-10)
+    for name in ("chocolateyBeforeModify.ps1", "chocolateyuninstall.ps1"):
+        script = tmp_path / "mvndaemon/tools" / name
+        script.write_bytes(script.read_bytes().replace(b"maven-mvnd-1.0.6-", b"maven-mvnd-1.0.5-"))
+    assert checks.validate_package(tmp_path, p).errors == [
+        f"tools/{name}: install folder maven-mvnd-1.0.5-windows-amd64 differs from maven-mvnd-1.0.6-windows-amd64 "
+        "in tools/chocolateyinstall.ps1" for name in ("chocolateyBeforeModify.ps1", "chocolateyuninstall.ps1")]
+    # other vendors are not checked
+    assert checks.check_mvnd_dirs(pkg(vendor="openjdk"), {
+        checks.INSTALL_SCRIPT: b"$targetDir\\maven-mvnd-1.0.6-windows-amd64\\bin",
+        checks.UNINSTALL_SCRIPT: b"maven-mvnd-1.0.5-windows-amd64"}) == []
+
+
 GOOD_META = {
     "id": "x",
     "version": "1.0.0",

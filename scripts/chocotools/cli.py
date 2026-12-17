@@ -114,15 +114,18 @@ def _kill_tree(proc: subprocess.Popen) -> None:
     proc.kill()
 
 
-def _run(cmd: list[str], *, cwd: Path | None = None, timeout: float | None = None) -> subprocess.CompletedProcess:
+def _run(cmd: list[str], *, cwd: Path | None = None, timeout: float | None = None,
+         env: dict[str, str] | None = None) -> subprocess.CompletedProcess:
     """Run a command without a shell, capturing text output.
 
     With ``timeout`` (seconds) the process tree is killed when it runs too long,
     and ``subprocess.TimeoutExpired`` is raised carrying the output captured so far.
+    ``env`` replaces the child's environment (None: inherit this process's).
     """
     if timeout is None:
-        return subprocess.run(cmd, cwd=cwd, capture_output=True, text=True)
-    with subprocess.Popen(cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as proc:
+        return subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, env=env)
+    with subprocess.Popen(cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                          env=env) as proc:
         try:
             stdout, stderr = proc.communicate(timeout=timeout)
         except subprocess.TimeoutExpired:
@@ -168,6 +171,15 @@ def _text(value) -> str:
     return value or ""
 
 
+def choco_env(cmd: list[str]) -> dict[str, str] | None:
+    """The environment for a choco command: ``choco push`` inherits ours (it is given the key);
+    every other subcommand (pack, install, uninstall, ...) gets a copy without ``CHOCO_KEY``,
+    so package scripts and vendor installers run by ``choco install`` cannot read the key."""
+    if cmd[1] == "push":
+        return None
+    return {k: v for k, v in os.environ.items() if k != "CHOCO_KEY"}
+
+
 def run_choco(cmd: list[str], title: str, *, cwd: Path | None = None) -> subprocess.CompletedProcess:
     """Run a choco command and print its output, so the log shows what choco did.
 
@@ -186,7 +198,7 @@ def run_choco(cmd: list[str], title: str, *, cwd: Path | None = None) -> subproc
     in_ci = os.environ.get("GITHUB_ACTIONS") == "true"
     timeout = CHOCO_TIMEOUTS[cmd[1]]
     try:
-        proc = _run(cmd, cwd=cwd, timeout=timeout)
+        proc = _run(cmd, cwd=cwd, timeout=timeout, env=choco_env(cmd))
         stdout, stderr, problem = proc.stdout, proc.stderr, None
         if proc.returncode != 0:
             problem = f"{title} failed (exit {proc.returncode})"

@@ -33,6 +33,9 @@
   manifest major bump fails until the script is updated. Every non-frozen Zulu
   package must have the script (Azul's ProductName never matches the stock
   ``Zulu N*`` uninstall script), so a missing script or ``$major`` is an error too.
+- mvnd install folder: every ``tools/*.ps1`` that names a ``maven-mvnd-<v>-windows-amd64``
+  folder must name the install script's, so the beforeModify/uninstall cleanup
+  targets the installed folder (an error otherwise).
 """
 
 from __future__ import annotations
@@ -71,6 +74,7 @@ REPO_TREE = "https://github.com/ajshastri/chocolatey-packages/tree/master/"
 RECOMMENDED_FIELDS = ("projectSourceUrl", "docsUrl", "bugTrackerUrl", "iconUrl", "licenseUrl", "projectUrl",
                       "summary", "authors")
 MIN_DESCRIPTION = 30
+INSTALL_SCRIPT = "tools/chocolateyinstall.ps1"
 UNINSTALL_SCRIPT = "tools/chocolateyuninstall.ps1"
 SKIP_AUTO_UNINSTALL = "tools/.skipAutoUninstall"
 _LIBERICA_SUFFIX = {None: "", "std": "", "full": " Full", "lite": " Lite"}
@@ -299,6 +303,27 @@ def check_uninstall(pkg: Package, files: dict[str, bytes]) -> list[str]:
     return errors
 
 
+def check_mvnd_dirs(pkg: Package, files: dict[str, bytes]) -> list[str]:
+    """Every ``tools/*.ps1`` of an mvnd package names the install script's ``maven-mvnd-<v>-windows-amd64``.
+
+    Sync rewrites the literal in all scripts on each version change; a hand edit
+    that misses one leaves the upgrade/uninstall cleanup pointing at a folder
+    that is not installed.
+    """
+    if pkg.vendor != "mvnd" or INSTALL_SCRIPT not in files:
+        return []
+    expected = set(installscript.get_mvnd_dirs(files[INSTALL_SCRIPT]))
+    if len(expected) != 1:
+        return []
+    (want,) = expected
+    errors = []
+    for name, data in sorted(files.items()):
+        if name.startswith("tools/") and name.endswith(".ps1") and name != INSTALL_SCRIPT:
+            for found in sorted(set(installscript.get_mvnd_dirs(data)) - expected):
+                errors.append(f"{name}: install folder {found} differs from {want} in {INSTALL_SCRIPT}")
+    return errors
+
+
 def _read_files(folder: Path, overrides: dict[str, bytes]) -> dict[str, bytes]:
     files: dict[str, bytes] = {}
     if folder.is_dir():
@@ -338,6 +363,7 @@ def validate_package(root: Path, pkg: Package, overrides: dict[str, bytes] | Non
         if denied:
             res.errors.append(f"{name} mentions denied host(s): {', '.join(denied)}")
     res.errors += check_uninstall(pkg, files)
+    res.errors += check_mvnd_dirs(pkg, files)
 
     script_name = "tools/chocolateyinstall.ps1"
     if script_name not in files:

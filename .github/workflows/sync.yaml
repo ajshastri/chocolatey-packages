@@ -3,9 +3,10 @@
 #
 # Secrets:
 #   GH_PAT  Fine-grained token for this repo with contents:write and
-#           pull-requests:write. It is used for checkout, push and the PR so
-#           that PR checks (ci.yaml) trigger; pushes made with GITHUB_TOKEN do
-#           not trigger workflows. The job's own GITHUB_TOKEN stays read-only.
+#           pull-requests:write. It is used for the push and the PR so that PR
+#           checks (ci.yaml) trigger; pushes made with GITHUB_TOKEN do not
+#           trigger workflows. The job's own GITHUB_TOKEN stays read-only.
+#           Only the two steps that run gh/git push get it, via env.
 name: sync
 
 on:
@@ -33,10 +34,14 @@ jobs:
     # request, then fails the rest fast) on top of a normal run.
     timeout-minutes: 45
     steps:
+      # No credentials are left in .git/config, so the steps that run
+      # chocotools or uv (Sync talks to vendor sites) cannot read or push with
+      # a token. The fetch uses the read-only job token; every later git
+      # command until the push is local. The push step authenticates itself.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          token: ${{ secrets.GH_PAT }}
           fetch-depth: 0
+          persist-credentials: false
 
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
@@ -118,6 +123,10 @@ jobs:
           PUSH: ${{ steps.finish.outputs.push }}
           PR: ${{ steps.finish.outputs.pr }}
         run: |
+          # git push authenticates through gh's credential helper, which reads
+          # GH_TOKEN (GH_PAT) from this step's env; the token is not written
+          # to disk and no other step has it.
+          gh auth setup-git
           if [ "$COMMIT" = "true" ]; then
             git -c user.name='github-actions[bot]' \
                 -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
