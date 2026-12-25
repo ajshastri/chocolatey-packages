@@ -2,7 +2,7 @@
 <package xmlns="http://schemas.microsoft.com/packaging/2015/06/nuspec.xsd">
   <metadata>
     <id>mvndaemon</id>
-    <version>1.0.6</version>
+    <version>1.1.0</version>
     <packageSourceUrl>https://github.com/ajshastri/chocolatey-packages/tree/master/mvndaemon</packageSourceUrl>
     <title>Maven Daemon</title>
     <authors>Apache Software Foundation</authors>
@@ -16,6 +16,6 @@
     <tags>maven mvn daemon graalvm</tags>
     <summary>The Maven (mvn) Daemon is based on GraalVM and allows for faster Maven builds</summary>
     <description>The Maven (mvn) Daemon is based on GraalVM and allows for faster Maven builds. Needs a properly configured JAVA_HOME environment variable.</description>
-    <releaseNotes>https://github.com/apache/maven-mvnd/releases/tag/1.0.6</releaseNotes>
+    <releaseNotes>https://github.com/apache/maven-mvnd/releases/tag/1.1.0</releaseNotes>
   </metadata>
 </package>
